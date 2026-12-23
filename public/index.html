@@ -1,0 +1,150 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Uçuş Rota Kesiti</title>
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY=" crossorigin="">
+<style>
+  :root { color-scheme: light; --ink:#191919; --ink2:#5c5c5c; --line:#e7e7e7; --axis:#c2c2c2; --page:#f9f9f9; --surface:#fff; --blue:#1b64be; }
+  * { box-sizing: border-box; }
+  body { margin:0; background:var(--page); color:var(--ink); font:15px/1.45 system-ui,-apple-system,"Segoe UI",sans-serif; }
+  main { max-width:1500px; margin:0 auto; padding:18px 16px 40px; }
+  h1 { font-size:22px; margin:0; white-space:nowrap; }
+  .baslik { display:flex; align-items:center; flex-wrap:wrap; gap:8px 24px; margin:0 0 12px; }
+  #son { display:flex; align-items:center; gap:10px; min-width:0; }
+  #son[hidden] { display:none; }
+  #son > span { font-size:13px; color:var(--ink2); white-space:nowrap; }
+  #sonRotalar { display:flex; flex-wrap:wrap; gap:6px; min-width:0; }
+  #sonRotalar button { padding:5px 10px; font-size:14px; max-width:260px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  #sonRotalar button:hover { border-color:var(--blue); color:var(--blue); }
+  h2 { font-size:16px; margin:0 0 6px; }
+  .ust { display:grid; grid-template-columns:minmax(0,1fr) 320px; gap:16px; }
+  #harita { height:460px; border:1px solid var(--axis); border-radius:8px; background:#dfe7ec; cursor:crosshair; }
+  #harita p { padding:16px; }
+  .nokta { background:var(--blue); color:#fff; border:2px solid #fff; border-radius:50%; font:600 13px/22px system-ui,sans-serif; text-align:center; box-shadow:0 1px 4px #0006; }
+  form { display:flex; flex-direction:column; gap:12px; }
+  label { display:grid; gap:4px; font-size:13px; color:var(--ink2); }
+  .iki { display:grid; grid-template-columns:1fr 1fr; gap:10px; }
+  .ekle { display:grid; grid-template-columns:1fr auto; gap:8px; align-items:end; }
+  input, select, button { font:inherit; color:var(--ink); padding:8px 10px; border:1px solid var(--axis); border-radius:6px; background:var(--surface); min-width:0; }
+  button { cursor:pointer; }
+  button:disabled { opacity:.5; cursor:default; }
+  button.sil { border-color:#c62f30; color:#b3201f; font-weight:600; }
+  button.ana { background:var(--blue); border-color:var(--blue); color:#fff; font-weight:600; padding:11px; }
+  :focus-visible { outline:2px solid #257de0; outline-offset:2px; }
+  #noktalar { margin:0; padding:0; list-style:none; border:1px solid var(--line); border-radius:6px; background:var(--surface); max-height:150px; overflow:auto; }
+  #noktalar li { display:flex; align-items:center; gap:8px; padding:4px 4px 4px 10px; }
+  #noktalar li + li { border-top:1px solid var(--line); }
+  #noktalar span { flex:1; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  #noktalar button { border:0; padding:3px 9px; }
+  #noktalar .bos { color:var(--ink2); padding:8px 10px; }
+  #mesaj { margin:14px 0 0; padding:10px 12px; border-radius:6px; background:#fff4d6; border:1px solid #fbb315; }
+  #mesaj.hata { background:#fdeaea; border-color:#dc3c3d; }
+  #sonuc { margin-top:20px; }
+  #sonuc.bekle .paneller { opacity:.45; }
+  .zaman { display:flex; align-items:center; gap:12px; margin:0 0 4px; flex-wrap:wrap; }
+  .saatler { display:flex; flex-wrap:wrap; gap:6px; }
+  .saatler button { font-variant-numeric:tabular-nums; }
+  .saatler button[aria-pressed=true] { background:var(--blue); border-color:var(--blue); color:#fff; font-weight:600; }
+  .zaman output { font-weight:600; font-size:17px; font-variant-numeric:tabular-nums; min-width:260px; }
+  #bilgi, footer, .not { color:var(--ink2); font-size:13px; margin:4px 0 12px; }
+  #meydan, #uyari { margin:0 0 14px; }
+  .kartlar { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,420px),1fr)); gap:10px; margin-top:6px; align-items:start; }
+  .kartlar article { background:var(--surface); border:1px solid var(--line); border-radius:8px; padding:10px 12px; }
+  .kartlar h3 { display:flex; flex-wrap:wrap; gap:2px 10px; align-items:baseline; margin:0 0 6px; font-size:15px; }
+  .kartlar h3 span { font-weight:400; font-size:13px; color:var(--ink2); }
+  .kartlar code { display:block; margin:0; font:13px/1.5 ui-monospace,Consolas,monospace; overflow-wrap:anywhere; white-space:pre-wrap; }
+  .kartlar .sigmet { border:2px solid #c62f30; background:#fdeaea; }
+  .kartlar .uzak { border:1px solid var(--line); background:var(--surface); }
+  .kartlar .uzak b { font-weight:400; color:var(--ink2); }
+  .kartlar .ozet { margin:0 0 6px; font-size:14px; }
+  .uyariYok { grid-column:1/-1; margin:0; color:var(--ink2); font-size:14px; }
+  .uyariYok.hata { color:#b3201f; font-weight:600; }
+  .uyariEtiket { font-size:11px; padding:1px 5px; }
+  #sonuc.bekle #uyarilar { opacity:.45; }
+  #meydan summary { cursor:pointer; font-weight:600; padding:4px 0; }
+  #meydanlar { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,420px),1fr)); gap:10px; margin-top:6px; }
+  #meydanlar article { background:var(--surface); border:1px solid var(--line); border-radius:8px; padding:10px 12px; }
+  #meydanlar h3 { display:flex; flex-wrap:wrap; gap:2px 10px; align-items:baseline; margin:0 0 6px; font-size:15px; }
+  #meydanlar h3 span { font-weight:400; font-size:13px; color:var(--ink2); }
+  #meydanlar h3 .eski { color:#b3201f; font-weight:600; }
+  #meydanlar code { display:block; font:13px/1.5 ui-monospace,Consolas,monospace; overflow-wrap:anywhere; }
+  #meydanlar .taf { margin-top:6px; }
+  #meydanlar .grup { padding-left:2ch; }
+  #sonuc.bekle #meydanlar { opacity:.45; }
+  .paneller { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:14px; }
+  figure { margin:0; background:var(--surface); border:1px solid var(--line); border-radius:8px; padding:12px; }
+  figure .not { margin:8px 0 0; }
+  .alan { position:relative; }
+  canvas { display:block; width:100%; height:400px; touch-action:pan-y; }
+  .lejant { display:flex; flex-wrap:wrap; gap:4px 14px; font-size:13px; color:var(--ink2); margin-top:6px; }
+  .lejant span { display:inline-flex; align-items:center; gap:5px; }
+  .kutu { width:20px; height:12px; border:1px solid var(--axis); }
+  .cizgi { width:20px; border-top:2px solid; }
+  .ipucu { position:absolute; z-index:2; pointer-events:none; background:var(--surface); border:1px solid var(--axis); border-radius:6px; padding:8px 10px; font-size:13px; box-shadow:0 2px 8px #0002; white-space:nowrap; }
+  .ipucu b { font-variant-numeric:tabular-nums; }
+  .tablo { overflow-x:auto; }
+  details { margin:16px 0; }
+  table { border-collapse:collapse; font-size:13px; font-variant-numeric:tabular-nums; margin-top:8px; }
+  th, td { padding:4px 9px; border-bottom:1px solid var(--line); text-align:right; white-space:nowrap; }
+  [hidden] { display:none !important; }
+  @media (max-width:980px) { .ust, .paneller { grid-template-columns:minmax(0,1fr); } #harita { height:360px; } }
+</style>
+</head>
+<body>
+<main>
+  <div class="baslik">
+    <h1>Uçuş Rota Kesiti</h1>
+    <nav id="son" aria-label="Son sorgulanan rotalar" hidden><span>Son rotalar</span><div id="sonRotalar"></div></nav>
+  </div>
+  <div class="ust">
+    <div id="harita" aria-label="Türkiye haritası, tıklayarak rota noktası eklenir"></div>
+    <form id="form">
+      <div>
+        <h2>Rota</h2>
+        <ol id="noktalar"></ol>
+      </div>
+      <div class="iki">
+        <button type="button" id="sonSil">Son noktayı sil</button>
+        <button type="button" id="hepsiniSil" class="sil">Tüm noktaları sil</button>
+      </div>
+      <div class="ekle">
+        <label>Yer adı, ICAO kodu veya koordinat<input id="yer" autocomplete="off" placeholder="Gökçeada"></label>
+        <button type="button" id="ekle">Ekle</button>
+      </div>
+      <label>Saat (Türkiye)<select id="saat"></select></label>
+      <div class="iki">
+        <label>Model<select id="model">
+          <option value="icon_eu">ICON-EU</option>
+          <option value="ecmwf_ifs025">ECMWF</option>
+          <option value="gfs_seamless">GFS</option>
+        </select></label>
+        <label>Tavan (ft)<select id="tavan"><option>6000</option><option selected>12000</option><option>16000</option></select></label>
+      </div>
+      <button class="ana" id="olustur">Oluştur</button>
+    </form>
+  </div>
+  <div id="mesaj" role="status" hidden></div>
+  <section id="sonuc" hidden>
+    <div class="zaman"><output id="saatYazi"></output><div class="saatler" id="saatler" role="group" aria-label="Gösterilen saat"></div></div>
+    <p id="bilgi"></p>
+    <section id="uyari" aria-label="SIGMET uyarıları">
+      <h2>Uyarılar (SIGMET)</h2>
+      <div id="uyarilar" class="kartlar"></div>
+      <p class="not">SIGMET listesi NOAA'dan gelir ve eksik olabilir. Resmî SIGMET, AIRMET ve GAMET için lütfen <a href="https://rasat.mgm.gov.tr/" target="_blank" rel="noopener">MGM'nin rasat sayfasına</a> bakınız. Uyarılar şu an içindir, seçtiğiniz saatin tahmini değildir. Rota eşleştirmesi yalnız alana bakar, uçuş yüksekliğine bakmaz.</p>
+    </section>
+    <details id="meydan" open>
+      <summary>Rotaya yakın meydanlar (METAR / TAF)</summary>
+      <div id="meydanlar"></div>
+      <p class="not">METAR son gözlemdir, yukarıda seçtiğiniz saatin tahmini değildir. Saatler UTC. Kaynak: aviationweather.gov (NOAA).</p>
+    </details>
+    <div class="paneller" id="paneller"></div>
+    <details><summary>Değer tablosu</summary><label style="max-width:220px;margin-top:8px">Değer<select id="tabloSec"></select></label><div class="tablo" id="tablo"></div></details>
+  </section>
+  <footer>Model tahminidir, resmî havacılık ürünü değildir. Uçuş kararınızda resmî MGM ürünlerini esas almalısınız. Arazi rota çizgisi üzerinde noktasal örneklenir; aradaki tepeler ve engeller görünmeyebilir. Veri: <a href="https://open-meteo.com/">Open-Meteo</a> açık arşivi, CC BY 4.0 (DWD, ECMWF, NOAA); arazi: Copernicus GLO-90; yer adları: OpenStreetMap. ICON-EU ve ECMWF bulut oranı bağıl nemden hesaplanır.</footer>
+</main>
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=" crossorigin=""></script>
+<script type="module" src="./app.mjs"></script>
+</body>
+</html>
