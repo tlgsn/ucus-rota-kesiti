@@ -11,6 +11,7 @@ const PORT = process.env.PORT || 3000;
 const HOST = process.env.HOST || '127.0.0.1';
 const FORECAST = process.env.FORECAST_URL || 'https://api.open-meteo.com';
 const METAR = process.env.METAR_URL || 'https://aviationweather.gov/api/data/metar';
+const TAF = process.env.TAF_URL || 'https://aviationweather.gov/api/data/taf';
 const ISIGMET = process.env.ISIGMET_URL || 'https://aviationweather.gov/api/data/isigmet?format=json';
 const GEO = 'https://geocoding-api.open-meteo.com/v1/search';
 
@@ -145,11 +146,14 @@ async function fromApi(model, points, around, h0, n, optional) {
 }
 
 // Rota boyunca arazi: arşivden ~200 m aralıkla, olmazsa API'den en çok 200 noktayla.
+const KORIDOR = 2; // NM, rotanın her iki yanında
 async function groundProfile(places, km) {
   const get = async (n, name, fn) => {
     const pts = sampleRoute(places, n), key = `elev:${name}:` + pts.map(p => p.lat.toFixed(4) + p.lon.toFixed(4)).join();
-    const { value } = await cached(key, 3650 * 24 * HOUR, () => fn(pts));
-    return pts.map((p, i) => ({ km: +p.km.toFixed(3), elev: value[i] }));
+    // cev: iki yandaki en yüksek arazi; yalnız arşivden okunabilir, okunamazsa boş kalır.
+    const wide = name === 'dem90' ? cached(key.replace('elev:', `koridor${KORIDOR}:`), 3650 * 24 * HOUR, () => archive.corridorMax(places, pts, KORIDOR * 1.852)).then(r => r.value, e => { console.error('Koridor arazisi:', e.message); }) : null;
+    const [{ value }, cev] = await Promise.all([cached(key, 3650 * 24 * HOUR, () => fn(pts)), wide]);
+    return pts.map((p, i) => ({ km: +p.km.toFixed(3), elev: value[i], ...(cev && { cev: Math.max(cev[i], value[i]) }) }));
   };
   if (archive) try { return await get(Math.min(1500, Math.max(100, Math.ceil(km / 0.2) + 1)), 'dem90', archive.elevations); } catch (e) { console.error('Arşiv arazisi:', e.message); }
   return get(Math.min(200, Math.max(100, Math.ceil(km) + 1)), 'api', terrain);
@@ -184,6 +188,7 @@ async function buildSection(places, model, hour) {
     }
   };
   const [{ main, side, levels, run, eksik, kaynak }, land] = await Promise.all([load(), groundProfile(places, km)]);
+  if (kaynak === 'arşiv' && land[0].cev == null) eksik.push('yandaki arazi');
   const times = Array.from({ length: n }, (_, k) => (h0 + k) * HOUR);
   const all = [...main, ...(side || [])], reach = Math.max(1.7 * yan, 1.15 * points[1].km);
   // Uzaklıklar istenen noktaya değil, modelin hücresine göre; yüzey ve seviye ızgarası farklı olabilir (GFS).
@@ -204,7 +209,7 @@ async function buildSection(places, model, hour) {
     const arazi = here.every(e => e <= 0) ? 'deniz' : Math.max(...heights) - Math.min(...heights) >= 150 ? 'engebeli' : 'düz';
     return { km: points[i].km, lat: points[i].lat, lon: points[i].lon, elev: me.elev, arazi, h };
   });
-  return { model: MODELS[model].ad, dikey: MODELS[dikey].ad, kaynak, km, places, levels, run, times, ground: land, cols, eksik };
+  return { model: MODELS[model].ad, dikey: MODELS[dikey].ad, kaynak, km, places, levels, run, times, koridor: KORIDOR, ground: land, cols, eksik };
 }
 
 async function section(q) {
@@ -217,7 +222,7 @@ async function section(q) {
   if (km < 5 || km > 1000) throw new UserError(`Rota 5–1000 km arasında olmalı (şu an ${km.toFixed(0)} km).`);
   const hour = Number(q.get('saat')), now = Math.floor(Date.now() / HOUR) * HOUR;
   if (!Number.isInteger(hour) || hour % HOUR || hour < now - HOUR || hour > now + 48 * HOUR) throw new UserError('Saat geçersiz. Lütfen önümüzdeki 48 saatten birini seçiniz.');
-  const key = `kesit6:${model}:${hour}:` + places.map(p => `${p.lat},${p.lon}`).join('>');
+  const key = `kesit7:${model}:${hour}:` + places.map(p => `${p.lat},${p.lon}`).join('>');
   const r = await cached(key, HOUR / 2, () => buildSection(places, model, hour));
   if (r.value.times.at(-1) < Date.now()) throw new Error('Kaynağa ulaşılamıyor, kayıtlı verinin de süresi dolmuş.');
   return { ...r.value, places, fetchedAt: r.at, stale: r.stale, reason: r.reason };
@@ -225,12 +230,26 @@ async function section(q) {
 
 // Türkiye ve çevresindeki bütün meydanların son METAR/TAF'ı tek seferde alınır; rota dışarı gönderilmez.
 async function airports() {
-  const r = await cached('metar', 5 * 60e3, async () => {
-    const a = await fetch(`${METAR}?bbox=35.5,25.5,42.5,45&format=json&taf=true`, { headers: { 'user-agent': 'route-section-tool' }, signal: AbortSignal.timeout(15000) });
-    if (!a.ok) throw new Error(`METAR kaynağı HTTP ${a.status}`);
-    const list = (await a.json()).filter(x => x.rawOb && Number.isFinite(x.lat) && Number.isFinite(x.lon) && Number.isFinite(x.obsTime))
-      .map(x => ({ icao: x.icaoId, ad: String(x.name || '').split(',')[0].replace(/ (Arpt|Airport|Intl|AB)\b|[()]/g, '').trim(), lat: x.lat, lon: x.lon, obs: x.obsTime * 1000, metar: x.rawOb, taf: x.rawTaf || null }));
+  const r = await cached('metar2', 5 * 60e3, async () => {
+    const get = async url => {
+      const a = await fetch(url, { headers: { 'user-agent': 'route-section-tool' }, signal: AbortSignal.timeout(15000) });
+      if (!a.ok) throw new Error(`METAR kaynağı HTTP ${a.status}`);
+      return a.status === 204 ? [] : a.json();
+    }, optional = (p, ad) => p.catch(e => { console.error(ad + ':', e.message); return null; });
+    const area = 'bbox=35.5,25.5,42.5,45&format=json', now = Date.now();
+    const [obs, fcst] = await Promise.all([get(`${METAR}?${area}&taf=true`), optional(get(`${TAF}?${area}`), 'TAF')]);
+    const placed = x => Number.isFinite(x.lat) && Number.isFinite(x.lon);
+    const row = (x, more) => ({ icao: x.icaoId, ad: String(x.name || '').split(',')[0].replace(/ (Arpt|Airport|Intl|AB)\b|[()]/g, '').trim(), lat: x.lat, lon: x.lon, ...more });
+    const tafs = new Map((fcst ?? []).filter(x => x.rawTAF && placed(x) && x.validTimeTo * 1000 > now).map(x => [x.icaoId, x]));
+    const list = obs.filter(x => x.rawOb && placed(x) && Number.isFinite(x.obsTime))
+      .map(x => row(x, { obs: x.obsTime * 1000, metar: x.rawOb, taf: tafs.get(x.icaoId)?.rawTAF ?? x.rawTaf ?? null }));
     if (!list.length) throw new Error('METAR kaynağı boş döndü.');
+    // son: 0 = son 36 saatte gözlem yok, null = öğrenilemedi.
+    // Bazı meydanlar her gün gözlem yayımlamaz; geçerli TAF'ı olanlar yine listelenir, son gözlemin saati ayrıca sorulur.
+    const have = new Set(list.map(x => x.icao)), rest = [...tafs.values()].filter(x => !have.has(x.icaoId)), last = {};
+    const recent = rest.length ? await optional(get(`${METAR}?ids=${rest.map(x => x.icaoId).join()}&format=json&hours=36`), 'Son METAR') : [];
+    for (const x of recent ?? []) last[x.icaoId] = Math.max(last[x.icaoId] ?? 0, x.obsTime * 1000);
+    list.push(...rest.map(x => row(x, { obs: null, son: recent && (last[x.icaoId] ?? 0), metar: null, taf: x.rawTAF })));
     return list;
   });
   return { list: r.value, stale: r.stale };
@@ -254,6 +273,7 @@ const FILES = {
   '/profil.mjs': ['public/profil.mjs', 'text/javascript'],
   '/uyari.mjs': ['public/uyari.mjs', 'text/javascript'],
   '/yer.mjs': ['public/yer.mjs', 'text/javascript'],
+  '/metar.mjs': ['public/metar.mjs', 'text/javascript'],
   '/yerler.json': ['public/yerler.json', 'application/json'],
 };
 

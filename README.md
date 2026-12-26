@@ -30,7 +30,7 @@ Bu proje Meteoroloji Genel Müdürlüğü (MGM) ile bağlantılı değildir. MGM
 - Haritaya tıklayarak en az iki nokta koyabilir veya yer adı, ICAO kodu ya da koordinat yazabilirsiniz. Rota 5–1000 km arasında olabilir.
 - Türkiye saatini, modeli (ICON-EU, GFS, ECMWF) ve tavanı seçtikten sonra **Oluştur**'a basınız.
 - Seçtiğiniz saatin 1 saat öncesinden 4 saat sonrasına kadar kesitler gelir.
-- Rotaya 40 km'den yakın meydanların METAR ve TAF'ı altta görünür.
+- Rotaya 40 km'den yakın meydanların METAR ve TAF'ı grafiklerin üstünde görünür. Güncel METAR yayımlamayan meydanların yalnız TAF'ı gelir.
 - Türkiye için yayımlanan SIGMET'ler üstte listelenir; rotanın üzerindekiler kırmızı görünür.
 
 ### AIRMET ve GAMET neden yok?
@@ -39,7 +39,15 @@ Bu mesajları MGM yayımlar ve [kullanım şartları](https://www.mgm.gov.tr/sit
 
 ## Ürünler
 
-Her grafik rotanın yandan görünüşüdür: solda ilk nokta, sağda son nokta, aşağıdan yukarıya yükseklik (ft) yer alır. Kahverengi alan arazidir. Grafiğin üzerinde fareyi gezdirdiğinizde o noktanın değerlerini görebilirsiniz.
+Her grafik rotanın yandan görünüşüdür: solda ilk nokta, sağda son nokta, aşağıdan yukarıya yükseklik (ft) yer alır. Koyu kahverengi alan rotanın tam altındaki arazidir. Kesik çizgili gölge ise rotanın 2 NM sağında ve solunda kalan en yüksek araziyi gösterir.
+
+Grafiğin üzerinde fareyi gezdirdiğinizde o noktanın değerlerini görebilirsiniz. Büyük harita ekranda değilse köşede küçük bir harita açılır ve kırmızı nokta bulunduğunuz yeri gösterir.
+
+![Fareyi gezdirince açılan değerler ve köşedeki küçük harita](docs/kucuk-harita.png)
+
+Sağ üstteki **Büyüt** düğmesi veya çift tıklama grafiği pencerenin tamamına açar. Saatler arasında orada da geçiş yapabilir, Esc tuşuyla geri dönebilirsiniz.
+
+![Büyütülmüş türbülans grafiği](docs/buyuk.png)
 
 | Ürün | Ne gösterir? | Nasıl okunur? |
 |---|---|---|
@@ -51,7 +59,7 @@ Her grafik rotanın yandan görünüşüdür: solda ilk nokta, sağda son nokta,
 | **Buzlanma koşulu** | Buzlanmaya elverişli yerler: sıcaklık -1 ile -15°C arasında ve nem %70'in üstünde | Mor koyulaştıkça nem artar. Buzlanma tahmini değil, koşulun oluştuğu yerdir |
 | **Düşey hareket** | Havanın yükselme veya alçalma hızı (cm/s) | Kırmızı yükselen, mavi alçalan havadır. Yükselen hava bulutu ve buzlanmayı artırabilir |
 | **Diverjans** | Havanın bir yerde toplanması veya oradan dağılması | Mavi toplanma (konverjans), kırmızı dağılmadır (diverjans). Yere yakın toplanan hava yükselir |
-| **METAR / TAF** | Rotaya yakın meydanların son gözlemi ve meydan tahmini | Asıl metin gösterilir, saatler UTC'dir |
+| **METAR / TAF** | Rotaya yakın meydanların son gözlemi ve meydan tahmini | Asıl metin gösterilir, saatler UTC'dir. "Açıklama"ya bastığınızda her kodun Türkçe karşılığı Türkiye saatiyle açılır |
 | **SIGMET** | Şiddetli türbülans, buzlanma, oraj gibi uçuş için tehlikeli hava uyarıları | Rotanın üzerindeki kırmızı görünür. Liste NOAA'dan gelir ve eksik olabilir |
 
 ## Bilinen sınırlar
@@ -59,7 +67,8 @@ Her grafik rotanın yandan görünüşüdür: solda ilk nokta, sağda son nokta,
 - Türbülans indeksi (Ellrod–Knapp) yüksek irtifa için geliştirilmiştir, 5.000 ft altında genelde yüksek çıkar. Oraj, termik ve dağ dalgası türbülansını göstermez.
 - Buzlanma, nem ve sıcaklığa dayalı basit bir kuraldır.
 - Hamle yalnız yer (10 m) için vardır.
-- Arazi rota çizgisi üzerinde örneklenir; aradaki tepeler ve engeller görünmeyebilir.
+- Arazi 90 m'lik ızgaradan gelir. Gerçek zirveler gösterilenden yüksek olabilir; direk, tel ve bina gibi engeller gösterilmez.
+- Gölgeli arazi yalnız rotanın 2 NM sağını ve solunu kapsar. Rotadan daha fazla ayrıldığınızda daha yüksek arazi olabilir.
 - Uyarı eşleştirmesi yalnız alana bakar, yüksekliğe bakmaz. SIGMET listesinin boş olması uyarı olmadığı anlamına gelmez.
 
 ## Veri kaynakları

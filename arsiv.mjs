@@ -1,5 +1,6 @@
 // Open-Meteo'nun Amazon S3'teki açık arşivinden (CC-BY 4.0) noktasal okuma. Dosyaların yalnız gereken parçaları indirilir.
 import { readFile, writeFile, mkdir, rename } from 'node:fs/promises';
+import { corridor } from './rota.mjs';
 import { OmFileReader, OmDataType } from '@openmeteo/file-reader';
 import { curve } from './public/profil.mjs';
 
@@ -232,4 +233,27 @@ export function elevations(pts) {
     const lat = Math.floor(p.lat), y = Math.min(1199, Math.round((p.lat - lat) * 1200)), x = Math.round((p.lon + 180) * 1200) % 432000;
     return withFile(`data/copernicus_dem90/static/lat_${lat}.om`, async r => { const [v] = await cut(r, [[y, y + 1], [x, x + 1]]); return v === v && v > -500 ? Math.round(v) : 0; });
   }));
+}
+
+// Rotanın iki yanındaki koridorda, her örnek noktaya düşen en yüksek arazi (m). Koridordaki bütün 90 m'lik hücrelere bakılır.
+export async function corridorMax(places, pts, km) {
+  const way = corridor(places, pts, km), N = 60, max = new Array(pts.length).fill(null), tiles = new Map();
+  // Dosya 60×60 hücrelik parçalardan oluşur; koridora değen parçalar aynı anda okunur.
+  for (const p of pts) {
+    const dy = km / 111.195, dx = dy / Math.cos(p.lat * Math.PI / 180), n = x => Math.floor(x * 1200 / N);
+    for (let y = n(p.lat - dy); y <= n(p.lat + dy); y++) for (let x = n(p.lon + 180 - dx); x <= n(p.lon + 180 + dx); x++) tiles.set(y + ',' + x, [y, x]);
+  }
+  await Promise.all([...tiles.values()].map(async ([ty, tx]) => {
+    const list = way.near({ lat: (ty + 0.5) * N / 1200, lon: (tx + 0.5) * N / 1200 - 180 }, 5);
+    if (!list.length) return;
+    const lat = Math.floor(ty * N / 1200), y0 = ty * N - lat * 1200, x0 = tx * N;
+    const v = await withFile(`data/copernicus_dem90/static/lat_${lat}.om`, r => cut(r, [[y0, y0 + N], [x0, x0 + N]]));
+    for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) {
+      const e = v[j * N + i];
+      if (!(e > -500)) continue;
+      for (const k of way.hits({ lat: lat + (y0 + j) / 1200, lon: (x0 + i) / 1200 - 180 }, list)) if (max[k] === null || e > max[k]) max[k] = e;
+    }
+  }));
+  if (max.every(m => m === null)) throw new Error('Koridor arazisi boş geldi.');
+  return max.map((m, i) => Math.round(m ?? max[i - 1] ?? max[i + 1] ?? 0));
 }

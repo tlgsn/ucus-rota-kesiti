@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { parseCoord, sampleRoute, routeLength } from './rota.mjs';
+import { parseCoord, sampleRoute, routeLength, corridor } from './rota.mjs';
 import { profile, sample, value, grid, groundAt, turbIndex, severity, icing, mechanical, curve } from './public/profil.mjs';
 
 const near = (a, b, e = 0.01) => assert.ok(Math.abs(a - b) < e, `${a} ≠ ${b}`);
@@ -65,4 +65,24 @@ test('hızlı ızgara, tek tek hesapla birebir aynı', () => {
     const g = grid(c, profs, kms, zs, key);
     zs.forEach((z, j) => kms.forEach((km, i) => assert.equal(g[j * kms.length + i], value(c, profs, km, z, key))));
   }
+});
+
+const cor = (places, p, n = 201) => { const pts = sampleRoute(places, n), way = corridor(places, pts, 3.7), list = way.near(p, 0); return [...new Set(way.hits(p, list).map(i => pts[i].km))]; };
+const A = { lat: 39, lon: 30 }, B = { lat: 39, lon: 30.4 }, KM = 111.195;
+test('koridor: 2 NM içindeki yer sayılır, dışındaki sayılmaz', () => {
+  const mid = cor([A, B], { lat: 39 + 3 / KM, lon: 30.2 });
+  assert.ok(mid.length); mid.forEach(km => near(km, routeLength([A, B]) / 2, 0.3));
+  assert.ok(cor([A, B], { lat: 39 - 3 / KM, lon: 30.2 }).length);
+  assert.equal(cor([A, B], { lat: 39 + 4.2 / KM, lon: 30.2 }).length, 0);
+});
+test('koridor: rotanın başından önce ve sonundan sonra kalan yer sayılmaz', () => {
+  assert.equal(cor([A, B], { lat: 39, lon: 29.98 }).length, 0);
+  assert.equal(cor([A, B], { lat: 39, lon: 30.42 }).length, 0);
+});
+test('koridor: dönüşün dış köşesi ve gidiş-dönüşün iki geçişi de sayılır', () => {
+  const C = { lat: 39.3, lon: 30.4 }, leg = routeLength([A, B]);
+  const out = cor([A, B, C], { lat: 39 - 2 / KM, lon: 30.4 + 2 / (KM * Math.cos(39 * Math.PI / 180)) });
+  assert.ok(out.length); out.forEach(km => near(km, leg, 0.5));
+  const back = cor([A, B, A], { lat: 39 + 1 / KM, lon: 30.1 });
+  assert.ok(back.some(km => Math.abs(km - leg / 4) < 0.5) && back.some(km => Math.abs(km - leg * 7 / 4) < 0.5));
 });

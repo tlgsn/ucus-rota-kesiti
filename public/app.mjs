@@ -1,4 +1,5 @@
 import { profile, sample, grid, icing, groundAt, mechanical, TURB_NAMES, ICE_NAMES, FT } from './profil.mjs';
+import { decode, ago } from './metar.mjs';
 import { placeName, routeLabel, addRecent, validRecent, nearRoute, tafLines, defaultHour } from './yer.mjs';
 import { activeWarnings, touches, densify, describe } from './uyari.mjs';
 
@@ -16,10 +17,11 @@ const int = v => (Math.round(v) + 0).toLocaleString('tr-TR');
 function msg(text, err) { $('mesaj').textContent = text; $('mesaj').hidden = !text; $('mesaj').className = err ? 'hata' : ''; }
 
 // ---------- Harita ve rota ----------
+const tiles = () => L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 17, attribution: '© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>' });
 let points = [], map = null, layer = null, spot = null, warnLayer = null;
 if (window.L) {
   map = L.map('harita');
-  L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 17, attribution: '© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>' }).addTo(map);
+  tiles().addTo(map);
   // Son bakılan yer tarayıcıda saklanır; ilk açılışta Türkiye gösterilir.
   let view = null;
   try { view = JSON.parse(localStorage.getItem('harita')); } catch {}
@@ -137,7 +139,28 @@ showRecent();
 
 // ---------- METAR / TAF ----------
 const MEYDAN_KM = 40;
-let metarSeq = 0;
+let metarSeq = 0, acik = false; // acik: açıklamalar son bırakıldığı gibi açılır
+// "… önce" yazıları sayfa açık kaldıkça ilerler.
+const aged = (e, at) => { e.dataset.at = at; e.textContent = ago(at, Date.now()); return e; };
+// 70 dakikadan eski gözlem uyarıyla gösterilir (METAR 30 veya 60 dakikada bir yayımlanır).
+const obsAge = e => { const old = Date.now() - e.dataset.at > 70 * 60e3; e.className = old ? 'gozlem eski' : 'gozlem'; if (old) e.prepend('Eski gözlem: '); return e; };
+setInterval(() => { for (const e of document.querySelectorAll('#meydanlar [data-at]')) { aged(e, +e.dataset.at); if (e.matches('.gozlem')) obsAge(e); } }, 30e3);
+// Kodların tek tek açıklaması; tanınmayan kod tahmin edilmez.
+function explain(m) {
+  const box = el('details', 'cozum');
+  box.open = acik; box.append(el('summary', '', 'Açıklama'));
+  for (const text of [m.metar, m.taf]) if (text) {
+    const dl = el('dl');
+    for (const { k, t, bas, at } of decode(text, m.obs ?? Date.now(), m.ad)) {
+      const dd = el('dd', `${bas ? 'bas' : ''}${t ? '' : ' yok'}`, t ?? 'Bu kod açıklanamadı');
+      if (at) dd.append(' (', aged(el('span'), at), ')');
+      dl.append(el('dt', bas ? 'bas' : '', k), dd);
+    }
+    box.append(dl);
+  }
+  box.addEventListener('toggle', () => { if (box.isConnected) acik = box.open; });
+  return box;
+}
 async function airports() {
   if (!D) return;
   const my = ++metarSeq, path = D.places, box = $('meydanlar');
@@ -148,14 +171,12 @@ async function airports() {
   } catch (e) { if (my === metarSeq) box.replaceChildren(el('p', 'not', `METAR/TAF alınamadı. ${e.message}`)); return; }
   if (my !== metarSeq) return;
   const near = nearRoute(j.list, path, MEYDAN_KM);
-  if (!near.length) return box.replaceChildren(el('p', 'not', `Rotanın ${MEYDAN_KM} km çevresinde METAR yayımlayan meydan bulunamadı.`));
+  if (!near.length) return box.replaceChildren(el('p', 'not', `Rotanın ${MEYDAN_KM} km çevresinde METAR veya TAF yayımlayan meydan bulunamadı.`));
   box.replaceChildren(...near.map(m => {
-    const card = el('article'), head = el('h3', '', `${m.icao} `), dk = Math.max(0, Math.round((Date.now() - m.obs) / 60e3));
+    const card = el('article'), head = el('h3', '', `${m.icao} `);
     head.append(el('span', '', `${m.ad} · rotaya ${(m.uzak / NM).toFixed(0)} NM`));
-    // 70 dakikadan eski gözlem uyarıyla gösterilir (METAR 30 veya 60 dakikada bir yayımlanır).
-    const age = el('span', dk > 70 ? 'eski' : '', dk > 70 ? `Eski gözlem: ${dk < 120 ? dk + ' dk' : Math.round(dk / 60) + ' saat'} önce` : `${dk} dk önce`);
-    head.append(age);
-    card.append(head, el('code', '', m.metar), ...(m.taf ? tafLines(m.taf).map((l, i) => el('code', i ? 'grup' : 'taf', l)) : [el('p', 'not', 'TAF yok')]));
+    if (m.metar) head.append(obsAge(aged(el('span'), m.obs)));
+    card.append(head, m.metar ? el('code', '', m.metar) : el('p', 'not', `Güncel METAR yok. ${m.son ? `Son gözlem: ${hm(m.son)}` : m.son === 0 ? 'Kaynakta son 36 saate ait gözlem de yok.' : ''}`), ...(m.taf ? tafLines(m.taf).map((l, i) => el('code', i ? 'grup' : 'taf', l)) : [el('p', 'not', 'TAF yok')]), explain(m));
     return card;
   }));
 }
@@ -220,7 +241,7 @@ $('form').addEventListener('submit', async e => {
     ti = i; hourButtons();
     $('sonuc').hidden = false; check();
     if (D.stale) msg(`${D.reason || 'Kaynağa ulaşılamadı.'} ${tsi(D.fetchedAt)} tarihli son kayıt gösteriliyor.`);
-    else if (D.eksik?.length) msg(`Şu an alınamadı: ${D.eksik.join(', ')}. O grafikler boş; bir dakika sonra yeniden Oluştur'a basabilirsiniz.`);
+    else if (D.eksik?.length) msg(`Şu an alınamadı: ${D.eksik.join(', ')}. Kesitte bu bilgiler yok; bir dakika sonra yeniden Oluştur'a basabilirsiniz.`);
     $('bilgi').textContent = `${names.join(' → ')} · ${(D.km / NM).toFixed(0)} NM · ${D.model}` + (D.run ? ` · model koşusu ${utc(D.run)}` : '') + ` · kaynak ${D.kaynak === 'API' ? 'yedek API (kotalı)' : 'açık arşiv'} · veri alındı ${tsi(D.fetchedAt)}`;
     if (map && !points.every(p => map.getBounds().contains([p.lat, p.lon]))) map.fitBounds(points.map(p => [p.lat, p.lon]), { padding: [60, 60], maxZoom: 10 });
     draw(); remember(route); airports(); warnings();
@@ -257,7 +278,25 @@ const PANELS = [
   { key: 'div5', ad: 'Diverjans (10⁻⁵ s⁻¹) ve rüzgar', lim: [-20, -10, -3, 3, 10, 20], renk: BLUE_RED, names: ['Konverjans ≥20', '10–20', '3–10', 'Zayıf', '3–10', '10–20', 'Diverjans ≥20'], barbs: true,
     not: () => 'Mavi: hava toplanıyor, yere yakınsa yükselir. Kırmızı: hava dağılıyor, yere yakınsa çöker. Rotanın iki yanındaki noktalardan hesaplanır.' },
 ];
-const H = 400;
+const H = 400; // kart içindeki yükseklik
+let buyuk = null; // büyütülmüş grafik
+// Kartı pencerenin tamamına açar veya yerine döndürür. Saat düğmeleri de büyük görünüme taşınır.
+function enlarge(P) {
+  const on = buyuk !== P, zaman = $('saatler').parentNode;
+  if (on && buyuk) enlarge(buyuk);
+  cursor = null;
+  if (on) {
+    P.yer = el('div'); P.yer.style.height = P.fig.offsetHeight + 'px';
+    P.fig.replaceWith(P.yer); document.body.append(P.fig); P.fig.querySelector('.baslik').after(zaman);
+  } else { $('sonuc').prepend(zaman); P.yer.replaceWith(P.fig); }
+  buyuk = on ? P : null;
+  P.fig.classList.toggle('buyuk', on); document.body.classList.toggle('kilit', on);
+  for (const e of document.body.children) if (e !== P.fig && e.id !== 'kucukHarita') e.inert = on;
+  P.btn.lastChild.textContent = on ? 'Küçült' : 'Büyüt'; P.btn.setAttribute('aria-label', `${P.ad} grafiğini ${on ? 'küçült' : 'büyüt'}`);
+  draw(); P.btn.focus({ preventScroll: true });
+}
+addEventListener('keydown', e => { if (e.key === 'Escape' && buyuk) enlarge(buyuk); });
+addEventListener('resize', () => { if (buyuk) draw(); });
 let cursor = null; // {km, ft}: bütün panellerde ortak imleç
 const top_ = () => +$('tavan').value;
 const tick = () => top_() > 6000 ? 2000 : 1000;
@@ -271,32 +310,39 @@ for (const P of PANELS) {
   P.M = { l: 56, r: 14, t: 26, b: 42 + (P.strip ? 2 + 17 * P.strip.length : 0) };
   area.append(P.cv, P.tip);
   const lg = el('div', 'lejant');
-  const key = (cls, style, text) => { const s = el('span'), i = el('i', cls); Object.assign(i.style, style); s.append(i, text); lg.append(s); };
+  const key = (cls, style, text) => { const s = el('span'), i = el('i', cls), t = document.createTextNode(text); Object.assign(i.style, style); s.append(i, t); lg.append(s); return t; };
   (P.names || range(P.lim, '')).forEach((t, i) => key('kutu', { background: P.renk[i] }, t));
   if (P.iso != null) key('cizgi', { borderColor: '#dc3c3d' }, '0°C');
   if (P.iso) key('cizgi', { borderColor: '#4a4a4a', borderTopWidth: '1px' }, 'Sıcaklık, 5°C aralık');
-  key('kutu', { background: TERRAIN }, 'Arazi');
-  fig.append(el('h2', '', P.ad), area, lg);
+  key('kutu', { background: TERRAIN }, 'Rota altındaki arazi');
+  P.wide = key('kutu', { background: `${TERRAIN}59`, border: '1px dashed #3f3a34' }, '');
+  const bas = el('div', 'baslik');
+  P.fig = fig; P.btn = el('button', 'buyut'); P.btn.type = 'button'; P.btn.title = 'Grafiğe çift tıklayarak da büyütüp küçültebilirsiniz';
+  P.btn.innerHTML = '<svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M9.5 2H14v4.5M14 2 9 7M6.5 14H2V9.5M2 14l5-5" fill="none" stroke="currentColor" stroke-width="1.6"/></svg><span>Büyüt</span>';
+  P.btn.setAttribute('aria-label', `${P.ad} grafiğini büyüt`);
+  P.btn.onclick = () => enlarge(P); P.cv.addEventListener('dblclick', () => enlarge(P));
+  P.H = H; P.z = 1; // z: büyütülünce yazı ve oklar da bu oranda büyür
+  bas.append(el('h2', '', P.ad), P.btn); fig.append(bas, area, lg);
   if (P.not) { P.note = el('p', 'not'); fig.append(P.note); }
   $('paneller').append(fig);
   P.x = km => P.M.l + km / D.km * (P.W - P.M.l - P.M.r);
-  P.y = ft => H - P.M.b - ft / top_() * (H - P.M.t - P.M.b);
+  P.y = ft => P.H - P.M.b - ft / top_() * (P.H - P.M.t - P.M.b);
   P.km = x => (x - P.M.l) / (P.W - P.M.l - P.M.r) * D.km;
-  P.ft = y => (H - P.M.b - y) / (H - P.M.t - P.M.b) * top_();
+  P.ft = y => (P.H - P.M.b - y) / (P.H - P.M.t - P.M.b) * top_();
   const move = (x, y) => {
     if (!D) return;
-    const inside = x >= P.M.l && x <= P.W - P.M.r && y >= P.M.t && y <= H - P.M.b;
+    const inside = x >= P.M.l && x <= P.W - P.M.r && y >= P.M.t && y <= P.H - P.M.b;
     cursor = inside ? { km: P.km(x), ft: P.ft(y), P } : null; hover();
   };
-  P.cv.addEventListener('pointermove', e => { const r = P.cv.getBoundingClientRect(); move(e.clientX - r.left, e.clientY - r.top); });
+  P.cv.addEventListener('pointermove', e => { const r = P.cv.getBoundingClientRect(); move((e.clientX - r.left) / P.z, (e.clientY - r.top) / P.z); });
   P.cv.addEventListener('pointerleave', () => move(-1, -1));
   P.cv.addEventListener('blur', () => move(-1, -1));
   P.cv.addEventListener('keydown', e => {
     const d = { ArrowLeft: [-12, 0], ArrowRight: [12, 0], ArrowUp: [0, -12], ArrowDown: [0, 12] }[e.key];
     if (!d || !D) return;
     e.preventDefault();
-    const x = cursor ? P.x(cursor.km) : P.W / 2, y = cursor ? P.y(cursor.ft) : H / 2;
-    move(Math.min(P.W - P.M.r, Math.max(P.M.l, x + d[0])), Math.min(H - P.M.b, Math.max(P.M.t, y + d[1])));
+    const x = cursor ? P.x(cursor.km) : P.W / 2, y = cursor ? P.y(cursor.ft) : P.H / 2;
+    move(Math.min(P.W - P.M.r, Math.max(P.M.l, x + d[0])), Math.min(P.H - P.M.b, Math.max(P.M.t, y + d[1])));
   });
 }
 new ResizeObserver(() => draw()).observe($('paneller'));
@@ -312,13 +358,15 @@ function draw() {
 }
 
 function panel(P, t) {
-  const { ctx, cv, M } = P, dpr = devicePixelRatio || 1;
-  P.W = P.area.clientWidth;
-  if (!P.W) return;
-  cv.width = P.W * dpr; cv.height = H * dpr;
+  const { ctx, cv, M } = P, cw = P.area.clientWidth, ch = P === buyuk ? P.area.clientHeight : H;
+  if (!cw) return;
+  P.z = P === buyuk ? Math.min(1.6, Math.max(1, Math.min(cw / 700, ch / H))) : 1;
+  P.W = cw / P.z; P.H = ch / P.z;
+  const dpr = (devicePixelRatio || 1) * P.z;
+  cv.width = cw * (devicePixelRatio || 1); cv.height = ch * (devicePixelRatio || 1);
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-  ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, P.W, H);
-  const x1 = P.W - M.r, y1 = H - M.b;
+  ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, P.W, P.H);
+  const x1 = P.W - M.r, y1 = P.H - M.b;
   ctx.save();
   ctx.beginPath(); ctx.rect(M.l, M.t, x1 - M.l, y1 - M.t); ctx.clip();
   field(P, x1, y1, dpr);
@@ -326,9 +374,15 @@ function panel(P, t) {
   if (P.not) P.note.textContent = P.not();
   const labels = P.iso == null ? [] : isotherms(P, x1, y1);
   if (P.barbs && !empty) barbs(P, x1);
-  ctx.beginPath(); ctx.moveTo(M.l, y1);
-  for (const g of D.ground) ctx.lineTo(P.x(g.km), P.y(Math.max(0, g.elev * FT)));
-  ctx.lineTo(x1, y1); ctx.closePath();
+  const land = k => { ctx.beginPath(); ctx.moveTo(M.l, y1); for (const g of D.ground) ctx.lineTo(P.x(g.km), P.y(Math.max(0, g[k] * FT))); ctx.lineTo(x1, y1); ctx.closePath(); };
+  // İki yandaki en yüksek arazi: altındaki veri görünsün diye yarı saydam
+  const wide = D.ground.every(g => g.cev != null);
+  P.wide.textContent = wide ? `${D.koridor} NM sağ ve soldaki en yüksek arazi` : 'Yandaki arazi alınamadı';
+  if (wide) {
+    land('cev'); ctx.fillStyle = `${TERRAIN}59`; ctx.fill();
+    ctx.strokeStyle = '#ffffffcc'; ctx.lineWidth = 3; ctx.stroke(); ctx.setLineDash([5, 3]); ctx.strokeStyle = '#3f3a34'; ctx.lineWidth = 1.5; ctx.stroke(); ctx.setLineDash([]);
+  }
+  land('elev');
   ctx.fillStyle = TERRAIN; ctx.fill(); ctx.strokeStyle = '#3f3a34'; ctx.lineWidth = 1.5; ctx.stroke();
   ctx.restore();
   for (const l of labels) halo(ctx, l.text, l.x, l.y, l.zero ? '#b3201f' : '#191919');
@@ -339,33 +393,41 @@ function panel(P, t) {
 }
 
 const rgb = h => [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16));
-// Alan 4 px aralıkla hesaplanır, ekran pikseline yumuşak geçirilir. Sınıf sınırında renkler kısa bir geçişle karışır.
+// Alan 4 px aralıkla hesaplanır, ekran pikseline yumuşak geçirilir. Sınıf sınırı yaklaşık 2 piksellik bir geçişle çizilir.
 // Izgara düğümlerinin km ve yükseklikleri
 const nodes = (P, nx, ny, st) => [Array.from({ length: nx }, (_, i) => Math.min(D.km, P.km(P.M.l + i * st))), Array.from({ length: ny }, (_, j) => P.ft(P.M.t + j * st) / FT)];
 function field(P, x1, y1, dpr) {
   const { M, lim } = P, st = 4, w = x1 - M.l, h = y1 - M.t, nx = Math.ceil(w / st) + 1, ny = Math.ceil(h / st) + 1;
   // Buzlanmada nem ve sıcaklık ayrı ayrı ara değerlenir; böylece sıcaklık sınırı keskin kalır.
   const ice = P.key === 'ice', [g, T] = (ice ? ['rh', 'temp'] : [P.key]).map(k => grid(D.cols, profs, ...nodes(P, nx, ny, st), k));
-  // Renk tablosu: değer → renk, sınırların çevresinde yumuşak
-  const cols = P.renk.map(rgb), lo = lim[0] < 0 ? 1.5 * lim[0] : 0, hi = lim.at(-1) + (lim.at(-1) - lim.at(-2)), N = 1024, lut = new Uint8Array(N * 3);
-  const gap = Math.min(...lim.slice(1).map((l, i) => l - lim[i])), soft = gap * 0.12;
-  for (let k = 0; k < N; k++) {
-    const v = lo + (hi - lo) * k / (N - 1); let c = cols[0];
-    lim.forEach((l, i) => { const t = Math.min(1, Math.max(0, (v - l + soft) / (2 * soft))), e = t * t * (3 - 2 * t); c = c.map((a, q) => a + (cols[i + 1][q] - a) * e); });
-    lut.set(c, k * 3);
-  }
+  const cols = P.renk.map(rgb), soft = Math.min(...lim.slice(1).map((l, i) => l - lim[i])) * 0.12;
   const W = Math.round(w * dpr), HH = Math.round(h * dpr), off = new OffscreenCanvas(W, HH), o = off.getContext('2d'), img = o.createImageData(W, HH), px = img.data;
+  const V = new Float32Array(W * HH);
   for (let y = 0, p = 0; y < HH; y++) {
     const gy = (y + 0.5) / dpr / st, j = Math.min(ny - 2, Math.floor(gy)), fy = gy - j;
-    for (let x = 0; x < W; x++, p += 4) {
+    for (let x = 0; x < W; x++, p++) {
       const gx = (x + 0.5) / dpr / st, i = Math.min(nx - 2, Math.floor(gx)), fx = gx - i, q = j * nx + i;
       const mix = a => (a[q] * (1 - fx) + a[q + 1] * fx) * (1 - fy) + (a[q + nx] * (1 - fx) + a[q + nx + 1] * fx) * fy;
       const v = ice ? icing(mix(T), mix(g)) : mix(g);
-      // Veri yoksa gri: beyaz "yok/zayıf" anlamına geldiği için boş bırakılmaz.
-      if (!(v === v && v !== null)) { px[p] = px[p + 1] = px[p + 2] = 214; px[p + 3] = 255; continue; }
-      const k = Math.max(0, Math.min(N - 1, Math.round((v - lo) / (hi - lo) * (N - 1)))) * 3;
-      px[p] = lut[k]; px[p + 1] = lut[k + 1]; px[p + 2] = lut[k + 2]; px[p + 3] = 255;
+      V[p] = v === null ? NaN : v;
     }
+  }
+  for (let y = 0, p = 0; y < HH; y++) for (let x = 0; x < W; x++, p++) {
+    const v = V[p], t = p * 4;
+    px[t + 3] = 255;
+    // Veri yoksa gri: beyaz "yok/zayıf" anlamına geldiği için boş bırakılmaz.
+    if (v !== v) { px[t] = px[t + 1] = px[t + 2] = 214; continue; }
+    let c = 0; while (c < lim.length && v >= lim[c]) c++;
+    // En yakın sınırın piksel olarak uzaklığı, değerin o noktadaki değişim hızından bulunur.
+    // Değerin neredeyse sabit olduğu yerde sınır belirsizdir; orada yapay köşe çıkmasın diye biraz yumuşak kalır.
+    const up = c < lim.length && (c === 0 || lim[c] - v < v - lim[c - 1]), d = v - lim[up ? c : c - 1];
+    let f = up ? 0 : 1;
+    if (Math.abs(d) < soft) {
+      const dx = V[x < W - 1 ? p + 1 : p - 1] - v, dy = V[y < HH - 1 ? p + W : p - W] - v, half = Math.min(soft, Math.max(soft * 0.3, Math.hypot(dx || 0, dy || 0) * dpr));
+      if (Math.abs(d) < half) f = 0.5 + d / half / 2;
+    }
+    const a = cols[up ? c : c - 1], b = cols[up ? c + 1 : c];
+    px[t] = a[0] + (b[0] - a[0]) * f; px[t + 1] = a[1] + (b[1] - a[1]) * f; px[t + 2] = a[2] + (b[2] - a[2]) * f;
   }
   o.putImageData(img, 0, 0);
   P.ctx.drawImage(off, M.l, M.t, w, h);
@@ -490,6 +552,39 @@ const TEXT = {
   div5: ['diverjans', s => s.div5 == null ? null : `${Math.round(s.div5) || 0}`],
 };
 
+// Büyük haritadaki kırmızı nokta ekranda görünmüyorsa aynı yer köşedeki küçük haritada gösterilir.
+let mini = null; // {map, route, spot, choice}: ilk gerektiğinde kurulur
+function miniMap(at) {
+  const box = $('kucukHarita');
+  // Büyütülmüş grafikte üstteki boş şeritte durur; dar pencerede grafiği kapatmasın diye açılmaz.
+  if (buyuk && innerWidth < 1100) at = null;
+  box.classList.toggle('serit', !!buyuk);
+  if (at && !buyuk) {
+    const q = map.latLngToContainerPoint(at), r = $('harita').getBoundingClientRect(), y = r.top + q.y;
+    if (q.x >= 0 && q.x <= r.width && q.y >= 0 && q.y <= r.height && y >= 0 && y <= innerHeight) at = null;
+  }
+  box.classList.toggle('acik', !!at);
+  if (!at) return;
+  // Kutu imlecin karşı tarafında durur; grafik ekranı kaplıyorsa yukarı veya aşağı geçer.
+  const c = cursor.P.cv.getBoundingClientRect(), wide = c.width < innerWidth * 0.7;
+  box.classList.toggle('sol', wide && c.left + c.width / 2 > innerWidth / 2);
+  box.classList.toggle('yukari', !wide && c.top + cursor.P.y(cursor.ft) * cursor.P.z > innerHeight / 2);
+  if (!mini) {
+    const m = L.map(box, { zoomControl: false, dragging: false, scrollWheelZoom: false, doubleClickZoom: false, boxZoom: false, touchZoom: false, keyboard: false, zoomAnimation: false, fadeAnimation: false });
+    m.attributionControl.setPrefix(false);
+    m.setView(at, 9); tiles().addTo(m);
+    mini = { map: m, route: L.layerGroup().addTo(m), spot: L.circleMarker(at, { radius: 6, color: '#dc3c3d', fillOpacity: 1, interactive: false }).addTo(m) };
+  }
+  const line = D.places.map(p => [p.lat, p.lon]), size = `${D.choice}${box.offsetWidth}`;
+  if (mini.choice !== size) {
+    mini.choice = size; mini.map.invalidateSize({ animate: false }); mini.route.clearLayers();
+    L.polyline(line, { color: '#1b64be', weight: 3, interactive: false }).addTo(mini.route);
+    line.forEach((p, i) => L.marker(p, { interactive: false, keyboard: false, icon: L.divIcon({ className: 'nokta', html: String(i + 1), iconSize: [22, 22] }) }).addTo(mini.route));
+    mini.map.fitBounds(line, { padding: [26, 26], maxZoom: 12, animate: false });
+  }
+  mini.spot.setLatLng(at).bringToFront();
+}
+
 function hover() {
   for (const P of PANELS) {
     if (!P.base) continue;
@@ -499,15 +594,18 @@ function hover() {
     if (!cursor) continue;
     const x = P.x(cursor.km), y = P.y(cursor.ft);
     ctx.lineWidth = 1; ctx.strokeStyle = '#191919aa'; ctx.beginPath();
-    ctx.moveTo(x, M.t); ctx.lineTo(x, H - M.b); ctx.moveTo(M.l, y); ctx.lineTo(P.W - M.r, y); ctx.stroke();
+    ctx.moveTo(x, M.t); ctx.lineTo(x, P.H - M.b); ctx.moveTo(M.l, y); ctx.lineTo(P.W - M.r, y); ctx.stroke();
   }
   if (map) {
     spot?.remove(); spot = null;
+    let at = null;
     if (cursor && D.choice === choice()) {
       let i = 0; while (i < D.cols.length - 2 && D.cols[i + 1].km < cursor.km) i++;
       const a = D.cols[i], b = D.cols[i + 1], f = (cursor.km - a.km) / (b.km - a.km);
-      spot = L.circleMarker([a.lat + (b.lat - a.lat) * f, a.lon + (b.lon - a.lon) * f], { radius: 6, color: '#dc3c3d', fillOpacity: 1, interactive: false }).addTo(map);
+      at = [a.lat + (b.lat - a.lat) * f, a.lon + (b.lon - a.lon) * f];
+      spot = L.circleMarker(at, { radius: 6, color: '#dc3c3d', fillOpacity: 1, interactive: false }).addTo(map);
     }
+    miniMap(at);
   }
   if (!cursor) return;
   const { km, ft, P } = cursor, g = groundAt(D.ground, km) * FT, s = sample(D.cols, profs, km, ft / FT);
@@ -521,11 +619,13 @@ function hover() {
     }
     rows.push([`${int(ft - g)} ft`, 'araziden yükseklik']);
   }
-  const tip = P.tip, x = P.x(km), y = P.y(ft);
+  const side = D.ground[0].cev == null ? 0 : groundAt(D.ground, km, 'cev') * FT;
+  if (side > 0) rows.push([`${int(side)} ft`, `${D.koridor} NM çevredeki en yüksek arazi`]);
+  const tip = P.tip, x = P.x(km) * P.z, y = P.y(ft) * P.z, w = P.W * P.z;
   tip.replaceChildren(...rows.map(([v, l]) => { const d = el('div'); d.append(el('b', '', v), ' ' + l); return d; }));
   tip.hidden = false;
-  tip.style.left = Math.max(0, x + 14 + tip.offsetWidth > P.W ? x - 14 - tip.offsetWidth : x + 14) + 'px';
-  tip.style.top = Math.min(y + 14, H - tip.offsetHeight) + 'px';
+  tip.style.left = Math.max(0, x + 14 + tip.offsetWidth > w ? x - 14 - tip.offsetWidth : x + 14) + 'px';
+  tip.style.top = Math.min(y + 14, P.H * P.z - tip.offsetHeight) + 'px';
 }
 
 function table() {

@@ -112,11 +112,11 @@ export function sample(cols, profs, km, z) {
   };
 }
 
-export function groundAt(ground, km) {
+export function groundAt(ground, km, key = 'elev') {
   let i = 0;
   while (i < ground.length - 2 && ground[i + 1].km < km) i++;
   const a = ground[i], b = ground[i + 1];
-  return a.elev + (b.elev - a.elev) * Math.min(1, Math.max(0, (km - a.km) / (b.km - a.km)));
+  return a[key] + (b[key] - a[key]) * Math.min(1, Math.max(0, (km - a.km) / (b.km - a.km)));
 }
 
 // Yüzey rüzgarına göre mekanik türbülans, Helimet kılavuzu s. 18. Arazi sınıfını sunucu belirler.
