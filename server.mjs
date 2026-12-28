@@ -278,9 +278,11 @@ const FILES = {
 };
 
 http.createServer(async (req, res) => {
-  const u = new URL(req.url, 'http://x');
   const send = (code, type, body) => res.writeHead(code, { 'content-type': type + '; charset=utf-8', 'cache-control': 'no-store' }).end(body);
   try {
+    // Çözülemeyen adres (ör. "//") sunucuyu durdurmasın.
+    if (!URL.canParse(req.url, 'http://x')) throw new UserError('Adres geçersiz.');
+    const u = new URL(req.url, 'http://x');
     if (FILES[u.pathname]) {
       const [f, type] = FILES[u.pathname];
       return send(200, type, await readFile(new URL(f, import.meta.url)));
