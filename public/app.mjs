@@ -17,7 +17,8 @@ const int = v => (Math.round(v) + 0).toLocaleString('tr-TR');
 function msg(text, err) { $('mesaj').textContent = text; $('mesaj').hidden = !text; $('mesaj').className = err ? 'hata' : ''; }
 
 // ---------- Harita ve rota ----------
-const tiles = () => L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 17, attribution: '© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>' });
+// OpenStreetMap, Referer göndermeyen siteleri engeller; barındırıcının eklediği Referrer-Policy bunu bozmasın.
+const tiles = () => L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 17, referrerPolicy: 'strict-origin-when-cross-origin', attribution: '© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>' });
 let points = [], map = null, layer = null, spot = null, warnLayer = null;
 if (window.L) {
   map = L.map('harita');
